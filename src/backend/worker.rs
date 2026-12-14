@@ -8050,6 +8050,183 @@ impl Worker {
         });
     }
 
+    fn helpdesk_load(&mut self, chat: ChatId) {
+        let tickets = self.archive.helpdesk_tickets(&chat).unwrap_or_default();
+        self.emit(Event::HelpDeskTickets { chat, tickets });
+    }
+
+    fn helpdesk_create(
+        &mut self,
+        chat: ChatId,
+        message: String,
+        subject: String,
+        description: String,
+        priority: String,
+        customer_id: Option<i64>,
+        config: Option<crate::helpdesk::Config>,
+    ) {
+        let Some(config) = config else {
+            self.emit(Event::HelpDeskTicketCreated {
+                chat,
+                message,
+                result: Err("Help Desk Ticketing is not configured.".to_owned()),
+            });
+            return;
+        };
+        if let Some(existing) = self
+            .archive
+            .helpdesk_ticket_for_message(&chat, &message)
+            .ok()
+            .flatten()
+        {
+            self.emit(Event::HelpDeskTicketCreated {
+                chat,
+                message,
+                result: Err(format!(
+                    "This message already has ticket #{}.",
+                    existing.ticket_id
+                )),
+            });
+            return;
+        }
+        let commands = self.commands.clone();
+        let chat_answer = chat.clone();
+        let message_answer = message.clone();
+        let subject_answer = subject.clone();
+        let description_answer = description.clone();
+        let priority_answer = priority.clone();
+        tokio::task::spawn_blocking(move || {
+            let draft = crate::helpdesk::TicketDraft {
+                subject,
+                description,
+                priority,
+                customer_id,
+            };
+            let result = crate::helpdesk::create_ticket(&config, &draft);
+            let _ = commands.send(Command::HelpDeskCreated {
+                chat: chat_answer,
+                message: message_answer,
+                subject: subject_answer,
+                description: description_answer,
+                priority: priority_answer,
+                customer_id,
+                result,
+            });
+        });
+    }
+
+    fn helpdesk_created(
+        &mut self,
+        chat: ChatId,
+        message: String,
+        subject: String,
+        description: String,
+        priority: String,
+        customer_id: Option<i64>,
+        result: Result<crate::helpdesk::CreatedTicket, String>,
+    ) {
+        let result = result.and_then(|created| {
+            let ticket = crate::archive::Ticket {
+                ticket_id: created.ticket_id,
+                chat: chat.clone(),
+                message: message.clone(),
+                subject,
+                description,
+                priority,
+                status: created.status,
+                customer_id,
+                created_at: created.created_at,
+                updated_at: created.updated_at,
+                history: Vec::new(),
+            };
+            self.archive
+                .insert_helpdesk_ticket(&ticket)
+                .map_err(|error| {
+                    format!("The ticket could not be saved in the archive: {error}")
+                })?;
+            Ok(ticket)
+        });
+        self.emit(Event::HelpDeskTicketCreated {
+            chat,
+            message,
+            result,
+        });
+    }
+
+    fn helpdesk_update_status(
+        &mut self,
+        chat: ChatId,
+        ticket_id: String,
+        status: String,
+        notes: String,
+        config: Option<crate::helpdesk::Config>,
+    ) {
+        let Some(config) = config else {
+            self.emit(Event::HelpDeskTicketUpdated {
+                chat,
+                ticket_id,
+                result: Err("Help Desk Ticketing is not configured.".to_owned()),
+            });
+            return;
+        };
+        let commands = self.commands.clone();
+        let chat_answer = chat.clone();
+        let id_answer = ticket_id.clone();
+        let notes_answer = notes.clone();
+        tokio::task::spawn_blocking(move || {
+            let result = crate::helpdesk::update_ticket(&config, &ticket_id, &status, &notes);
+            let _ = commands.send(Command::HelpDeskUpdated {
+                chat: chat_answer,
+                ticket_id: id_answer,
+                notes: notes_answer,
+                result,
+            });
+        });
+    }
+
+    fn helpdesk_updated(
+        &mut self,
+        chat: ChatId,
+        ticket_id: String,
+        notes: String,
+        result: Result<crate::helpdesk::UpdatedTicket, String>,
+    ) {
+        let result = result.and_then(|updated| {
+            let Some(mut ticket) = self
+                .archive
+                .helpdesk_ticket(&ticket_id)
+                .map_err(|error| format!("The ticket could not be read: {error}"))?
+            else {
+                return Err("The ticket is no longer in the archive.".to_owned());
+            };
+            ticket.status = updated.status.clone();
+            if updated.updated_at.is_some() {
+                ticket.updated_at = updated.updated_at.clone();
+            }
+            if !notes.trim().is_empty() {
+                ticket.history.push(crate::archive::TicketNote {
+                    status: updated.status.clone(),
+                    notes: notes.clone(),
+                    at: updated.updated_at.clone(),
+                });
+            }
+            self.archive
+                .set_helpdesk_ticket_status(
+                    &ticket_id,
+                    &ticket.status,
+                    ticket.updated_at.as_deref(),
+                    &ticket.history,
+                )
+                .map_err(|error| format!("The ticket status could not be saved: {error}"))?;
+            Ok(ticket)
+        });
+        self.emit(Event::HelpDeskTicketUpdated {
+            chat,
+            ticket_id,
+            result,
+        });
+    }
+
     /// Applies a UI or task command after checking current send permissions.
     async fn handle_command(&mut self, command: Command) {
         let destination = match &command {
@@ -8325,6 +8502,54 @@ impl Worker {
                 }
             }
             Command::LoadChat { chat, before } => self.load_chat(chat, before),
+            Command::HelpDeskLoad { chat } => self.helpdesk_load(chat),
+            Command::HelpDeskCreate {
+                chat,
+                message,
+                subject,
+                description,
+                priority,
+                customer_id,
+                config,
+            } => self.helpdesk_create(
+                chat,
+                message,
+                subject,
+                description,
+                priority,
+                customer_id,
+                config,
+            ),
+            Command::HelpDeskCreated {
+                chat,
+                message,
+                subject,
+                description,
+                priority,
+                customer_id,
+                result,
+            } => self.helpdesk_created(
+                chat,
+                message,
+                subject,
+                description,
+                priority,
+                customer_id,
+                result,
+            ),
+            Command::HelpDeskUpdateStatus {
+                chat,
+                ticket_id,
+                status,
+                notes,
+                config,
+            } => self.helpdesk_update_status(chat, ticket_id, status, notes, config),
+            Command::HelpDeskUpdated {
+                chat,
+                ticket_id,
+                notes,
+                result,
+            } => self.helpdesk_updated(chat, ticket_id, notes, result),
             Command::SetChatExportAllowed(allowed) => {
                 self.chat_export.allowed = allowed;
                 if !allowed {

@@ -229,6 +229,46 @@ pub enum Command {
     FetchLinkPreview {
         url: String,
     },
+    /// Files the tickets of one chat from the archive.
+    HelpDeskLoad {
+        chat: ChatId,
+    },
+    /// Creates a ticket on the Help Desk API for one message. There is no
+    /// retry: a repeated POST could create a duplicate ticket.
+    HelpDeskCreate {
+        chat: ChatId,
+        message: String,
+        subject: String,
+        description: String,
+        priority: String,
+        customer_id: Option<i64>,
+        config: Option<crate::helpdesk::Config>,
+    },
+    /// The answer to [`Command::HelpDeskCreate`].
+    HelpDeskCreated {
+        chat: ChatId,
+        message: String,
+        subject: String,
+        description: String,
+        priority: String,
+        customer_id: Option<i64>,
+        result: Result<crate::helpdesk::CreatedTicket, String>,
+    },
+    /// Changes one ticket's status on the Help Desk API.
+    HelpDeskUpdateStatus {
+        chat: ChatId,
+        ticket_id: String,
+        status: String,
+        notes: String,
+        config: Option<crate::helpdesk::Config>,
+    },
+    /// The answer to [`Command::HelpDeskUpdateStatus`].
+    HelpDeskUpdated {
+        chat: ChatId,
+        ticket_id: String,
+        notes: String,
+        result: Result<crate::helpdesk::UpdatedTicket, String>,
+    },
     SendLocation {
         chat: ChatId,
         latitude: f64,
@@ -1413,6 +1453,23 @@ pub enum Event {
         message: String,
         starred: bool,
         local: bool,
+    },
+    /// One chat's Help Desk tickets, newest first.
+    HelpDeskTickets {
+        chat: ChatId,
+        tickets: Vec<crate::archive::Ticket>,
+    },
+    /// A ticket the API created and the archive filed, or why it was not.
+    HelpDeskTicketCreated {
+        chat: ChatId,
+        message: String,
+        result: Result<crate::archive::Ticket, String>,
+    },
+    /// A ticket whose status changed on the API and in the archive.
+    HelpDeskTicketUpdated {
+        chat: ChatId,
+        ticket_id: String,
+        result: Result<crate::archive::Ticket, String>,
     },
     /// The starred messages, newest star first.
     StarredList(Vec<crate::archive::Starred>),

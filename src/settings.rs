@@ -487,6 +487,11 @@ pub struct Settings {
     pub reaction_emoji: Vec<(String, u32)>,
     /// User GIPHY API key. Empty uses the optional built-in key.
     pub giphy_key: String,
+    /// Offer Help Desk Ticketing in chats. Off until the reader turns it on
+    /// and saves a token; the token itself lives in the OS keyring.
+    pub helpdesk_enabled: bool,
+    /// Base address of the Help Desk API, HTTPS only.
+    pub helpdesk_base_url: String,
     /// Keep the app linked in the tray when the window closes. On macOS,
     /// where a closed ZapFast always stays in the Dock, whether it has a
     /// menu-bar item.
@@ -590,6 +595,8 @@ impl Default for Settings {
             recent_emoji: Vec::new(),
             reaction_emoji: Vec::new(),
             giphy_key: String::new(),
+            helpdesk_enabled: false,
+            helpdesk_base_url: "https://app.andisusanto.my.id/api/v1".to_owned(),
             keep_running_in_background: true,
             notifications: true,
             notification_content: true,

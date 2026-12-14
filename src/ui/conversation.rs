@@ -2847,6 +2847,10 @@ struct View<'a> {
     copy_rows: Option<&'a std::sync::Mutex<Vec<crate::transcript::Row>>>,
     /// How far this chat's downloading attachments have got, by message.
     download_progress: Option<&'a HashMap<String, u8>>,
+    /// This chat's Help Desk tickets, by the message they were opened from.
+    tickets: Option<&'a HashMap<String, crate::archive::Ticket>>,
+    /// Help Desk Ticketing is configured, so its actions are offered.
+    helpdesk: bool,
 }
 
 /// How far `message`'s attachment download has got, once the worker has said.
@@ -3337,6 +3341,8 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         copy_rows: (!app.selection.as_ref().is_some_and(|(id, _)| *id == chat.id))
             .then_some(app.copy_rows.as_ref()),
         download_progress: app.download_progress.get(&chat.id),
+        tickets: app.helpdesk_tickets.get(&chat.id),
+        helpdesk: app.helpdesk_active(),
     };
     let mut actions = Vec::new();
     let mut anchored = false;
@@ -5429,6 +5435,10 @@ fn bubble(
                     }
                 });
                 ui.add_space(2.0);
+            }
+            if let Some(ticket) = view.tickets.and_then(|tickets| tickets.get(&message.id)) {
+                ui.add_space(2.0);
+                super::tickets::bubble_indicator(ui, &view.palette, view.locale, ticket, actions);
             }
         },
     );
@@ -7938,6 +7948,8 @@ pub(crate) fn list_menu(
         starred: marks.starred.then_some(&stars),
         pins: app.pins.get(&message.chat),
         pin_notices: &[],
+        tickets: None,
+        helpdesk: app.helpdesk_active(),
     };
     context_menu(ui, &view, message, MenuOrigin::List, actions);
 }
@@ -8219,6 +8231,43 @@ fn context_menu(
             message: message.id.clone(),
             pinned: !pinned,
         });
+    }
+    if !matches!(origin, MenuOrigin::List)
+        && view.helpdesk
+        && !matches!(
+            message.content,
+            Content::Revoked | Content::DisappearingTimer { .. }
+        )
+    {
+        match view.tickets.and_then(|tickets| tickets.get(&message.id)) {
+            Some(ticket) => {
+                let label = format!(
+                    "{} #{}",
+                    crate::i18n::gettext(view.locale, "View ticket"),
+                    ticket.ticket_id
+                );
+                if item(ui, Icon::FileText, &label) {
+                    actions.push(Action::ViewTicket {
+                        chat: chat.clone(),
+                        ticket_id: ticket.ticket_id.clone(),
+                    });
+                    ui.close();
+                }
+            }
+            None => {
+                if item(
+                    ui,
+                    Icon::FileText,
+                    &crate::i18n::gettext(view.locale, "Create ticket…"),
+                ) {
+                    actions.push(Action::CreateTicket {
+                        chat: chat.clone(),
+                        message: message.id.clone(),
+                    });
+                    ui.close();
+                }
+            }
+        }
     }
     if crate::app::can_select(&message.content)
         && item(
@@ -14696,6 +14745,8 @@ END:VCARD"
             starred: None,
             pins: None,
             pin_notices: &[],
+            tickets: None,
+            helpdesk: false,
         };
         check(&view);
     }

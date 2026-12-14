@@ -937,6 +937,27 @@ pub struct App {
     /// What the Settings page is filtered by.
     pub settings_search: String,
     pub focus_settings_search: bool,
+    /// The Help Desk API token, kept in the OS keychain and loaded at start.
+    pub helpdesk_token: Option<zeroize::Zeroizing<String>>,
+    /// Token typed in Settings but not saved yet.
+    pub helpdesk_token_input: String,
+    /// Why the saved token could not be read, if it could not.
+    pub helpdesk_token_error: Option<String>,
+    /// Each chat's tickets by the message they were opened from.
+    pub helpdesk_tickets: HashMap<ChatId, HashMap<String, crate::archive::Ticket>>,
+    /// Chats whose tickets were already asked for.
+    pub helpdesk_loaded: HashSet<ChatId>,
+    /// The create-ticket form, when it is open.
+    pub helpdesk_form: Option<crate::helpdesk::Form>,
+    /// The ticket whose details are open.
+    pub helpdesk_detail: Option<crate::archive::Ticket>,
+    /// The status-change form, when it is open.
+    pub helpdesk_update: Option<crate::helpdesk::UpdateForm>,
+    /// A connection check is running.
+    pub helpdesk_testing: bool,
+    /// The last connection check's answer.
+    pub helpdesk_test_result: Option<Result<String, String>>,
+    pub(crate) helpdesk_test_rx: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     pub quit_requested: bool,
     pub window_focused: bool,
     /// The live call, or the outcome of the one that just ended. One call at
@@ -1669,6 +1690,16 @@ impl App {
                 _ => Palette::dark(),
             });
         let locale = crate::i18n::resolve(settings.interface_language);
+        // The ticket token lives in the OS keyring. Tests and demos stay
+        // offline and never touch it.
+        let (helpdesk_token, helpdesk_token_error) = if cfg!(any(test, feature = "demo")) {
+            (None, None)
+        } else {
+            match crate::helpdesk::load_token() {
+                Ok(token) => (token, None),
+                Err(error) => (None, Some(error)),
+            }
+        };
         // With a password set, ZapFast starts locked.
         let app_lock = crate::app_lock::AppLock::new(settings.app_lock_hash.is_some());
         let tray_lockable = settings.app_lock_hash.is_some();
@@ -1874,6 +1905,17 @@ impl App {
             focus_search: false,
             settings_search: String::new(),
             focus_settings_search: false,
+            helpdesk_token,
+            helpdesk_token_input: String::new(),
+            helpdesk_token_error,
+            helpdesk_tickets: HashMap::new(),
+            helpdesk_loaded: HashSet::new(),
+            helpdesk_form: None,
+            helpdesk_detail: None,
+            helpdesk_update: None,
+            helpdesk_testing: false,
+            helpdesk_test_result: None,
+            helpdesk_test_rx: None,
             quit_requested: false,
             window_focused: false,
             call: None,
@@ -2131,6 +2173,11 @@ impl App {
     /// Drops App-owned pointers into the previous account's chats and media.
     fn clear_account_ui(&mut self) {
         self.invalidate_composer_undo();
+        self.helpdesk_tickets.clear();
+        self.helpdesk_loaded.clear();
+        self.helpdesk_form = None;
+        self.helpdesk_detail = None;
+        self.helpdesk_update = None;
         self.gif_request = self.gif_request.wrapping_add(1);
         self.gif_query.clear();
         self.gif_results.clear();
@@ -4505,6 +4552,81 @@ impl App {
                 }
             }
             Event::StarredList(list) => self.starred = list,
+            Event::HelpDeskTickets { chat, tickets } => {
+                if !live {
+                    return;
+                }
+                self.helpdesk_loaded.insert(chat.clone());
+                let map = self.helpdesk_tickets.entry(chat).or_default();
+                map.clear();
+                for ticket in tickets {
+                    map.insert(ticket.message.clone(), ticket);
+                }
+            }
+            Event::HelpDeskTicketCreated {
+                chat,
+                message,
+                result,
+            } => {
+                if !live {
+                    return;
+                }
+                if let Some(form) = &mut self.helpdesk_form
+                    && form.chat == chat
+                    && form.message == message
+                {
+                    form.submitting = false;
+                }
+                match result {
+                    Ok(ticket) => {
+                        self.helpdesk_tickets
+                            .entry(chat)
+                            .or_default()
+                            .insert(ticket.message.clone(), ticket.clone());
+                        self.helpdesk_form = None;
+                        self.toast(
+                            crate::i18n::gettext(self.locale, "Ticket #{id} created")
+                                .replace("{id}", &ticket.ticket_id),
+                        );
+                    }
+                    Err(error) => self.toast_error(error),
+                }
+            }
+            Event::HelpDeskTicketUpdated {
+                chat,
+                ticket_id,
+                result,
+            } => {
+                if !live {
+                    return;
+                }
+                if let Some(form) = &mut self.helpdesk_update
+                    && form.ticket_id == ticket_id
+                {
+                    form.submitting = false;
+                }
+                match result {
+                    Ok(ticket) => {
+                        self.helpdesk_tickets
+                            .entry(chat)
+                            .or_default()
+                            .insert(ticket.message.clone(), ticket.clone());
+                        if self
+                            .helpdesk_detail
+                            .as_ref()
+                            .is_some_and(|detail| detail.ticket_id == ticket_id)
+                        {
+                            self.helpdesk_detail = Some(ticket.clone());
+                        }
+                        self.helpdesk_update = None;
+                        self.toast(
+                            crate::i18n::gettext(self.locale, "Ticket #{id} updated")
+                                .replace("{id}", &ticket.ticket_id),
+                        );
+                    }
+                    Err(error) => self.toast_error(error),
+                }
+            }
             Event::Pins { chat, items } => {
                 // A pin carries the message's own words, so a locked chat
                 // keeps them off the window until its folder is open, the
@@ -6827,6 +6949,21 @@ impl App {
         }
     }
 
+    /// Whether Help Desk Ticketing may be used: the switch is on, the
+    /// address is HTTPS, and a token is saved.
+    pub fn helpdesk_active(&self) -> bool {
+        self.helpdesk_config().is_some()
+    }
+
+    /// The Help Desk API address and token, when the feature may run.
+    pub fn helpdesk_config(&self) -> Option<crate::helpdesk::Config> {
+        if !self.settings.helpdesk_enabled {
+            return None;
+        }
+        let token = self.helpdesk_token.as_ref()?;
+        crate::helpdesk::Config::new(&self.settings.helpdesk_base_url, token).ok()
+    }
+
     fn ensure_loaded(&mut self, chat: &str) {
         let request = {
             let conversation = self.conversations.entry(chat.to_owned()).or_default();
@@ -6843,6 +6980,12 @@ impl App {
                 before: None,
             });
             self.backend.send(Command::LoadPins(chat.to_owned()));
+        }
+        if self.helpdesk_active() && !self.helpdesk_loaded.contains(chat) {
+            self.helpdesk_loaded.insert(chat.to_owned());
+            self.backend.send(Command::HelpDeskLoad {
+                chat: chat.to_owned(),
+            });
         }
     }
 
@@ -10402,6 +10545,209 @@ impl App {
                         subgroup,
                     });
                 }
+            }
+            Action::CreateTicket { chat, message } => {
+                if !self.helpdesk_active() {
+                    self.toast_error(crate::i18n::gettext(
+                        self.locale,
+                        "Help Desk Ticketing is not configured. Add its API token in Settings > Tools.",
+                    ));
+                    return;
+                }
+                let Some(row) = self
+                    .conversations
+                    .get(&chat)
+                    .and_then(|conversation| {
+                        conversation.messages.iter().find(|row| row.id == message)
+                    })
+                    .cloned()
+                else {
+                    return;
+                };
+                let text = row.content.full_summary();
+                let customer = self
+                    .helpdesk_tickets
+                    .get(&chat)
+                    .and_then(|tickets| tickets.values().find_map(|ticket| ticket.customer_id));
+                self.helpdesk_form =
+                    Some(crate::helpdesk::form_for(&chat, &message, &text, customer));
+            }
+            Action::ViewTicket { chat, ticket_id } => {
+                let ticket = self.helpdesk_tickets.get(&chat).and_then(|tickets| {
+                    tickets
+                        .values()
+                        .find(|ticket| ticket.ticket_id == ticket_id)
+                        .cloned()
+                });
+                match ticket {
+                    Some(ticket) => self.helpdesk_detail = Some(ticket),
+                    None => self.toast_error(crate::i18n::gettext(
+                        self.locale,
+                        "That ticket is not filed for this chat any more.",
+                    )),
+                }
+            }
+            Action::SubmitTicket => {
+                let Some(form) = self.helpdesk_form.as_ref() else {
+                    return;
+                };
+                if form.submitting {
+                    return;
+                }
+                let subject = form.subject.trim().to_owned();
+                if subject.is_empty() {
+                    self.toast_error(crate::i18n::gettext(self.locale, "Enter a subject."));
+                    return;
+                }
+                let description = form.description.trim().to_owned();
+                let customer_id = match form.customer_id.trim() {
+                    "" => None,
+                    text => match text.parse::<i64>() {
+                        Ok(id) if id >= 0 => Some(id),
+                        _ => {
+                            self.toast_error(crate::i18n::gettext(
+                                self.locale,
+                                "Customer ID must be a whole number.",
+                            ));
+                            return;
+                        }
+                    },
+                };
+                let chat = form.chat.clone();
+                let message = form.message.clone();
+                let priority = form.priority.as_str().to_owned();
+                let Some(config) = self.helpdesk_config() else {
+                    self.toast_error(crate::i18n::gettext(
+                        self.locale,
+                        "Help Desk Ticketing is not configured.",
+                    ));
+                    return;
+                };
+                if let Some(form) = &mut self.helpdesk_form {
+                    form.submitting = true;
+                }
+                self.backend.send(Command::HelpDeskCreate {
+                    chat,
+                    message,
+                    subject,
+                    description,
+                    priority,
+                    customer_id,
+                    config: Some(config),
+                });
+            }
+            Action::SubmitTicketStatus => {
+                let Some(form) = self.helpdesk_update.as_ref() else {
+                    return;
+                };
+                if form.submitting {
+                    return;
+                }
+                let chat = form.chat.clone();
+                let ticket_id = form.ticket_id.clone();
+                let status = form.status.as_str().to_owned();
+                let notes = form.notes.trim().to_owned();
+                let Some(config) = self.helpdesk_config() else {
+                    self.toast_error(crate::i18n::gettext(
+                        self.locale,
+                        "Help Desk Ticketing is not configured.",
+                    ));
+                    return;
+                };
+                if let Some(form) = &mut self.helpdesk_update {
+                    form.submitting = true;
+                }
+                self.backend.send(Command::HelpDeskUpdateStatus {
+                    chat,
+                    ticket_id,
+                    status,
+                    notes,
+                    config: Some(config),
+                });
+            }
+            Action::SaveHelpDesk => {
+                let base = self.settings.helpdesk_base_url.trim().to_owned();
+                self.settings.helpdesk_base_url = base.clone();
+                let typed = std::mem::take(&mut self.helpdesk_token_input);
+                let token = match typed.trim() {
+                    "" => self.helpdesk_token.as_ref().map(|token| token.to_string()),
+                    token => Some(token.to_owned()),
+                };
+                let Some(token) = token else {
+                    self.toast_error(crate::i18n::gettext(
+                        self.locale,
+                        "Enter an API token before saving.",
+                    ));
+                    return;
+                };
+                if let Err(error) = crate::helpdesk::Config::new(&base, &token) {
+                    self.toast_error(error);
+                    return;
+                }
+                match crate::helpdesk::save_token(&token) {
+                    Ok(()) => {
+                        self.helpdesk_token = Some(zeroize::Zeroizing::new(token));
+                        self.helpdesk_token_error = None;
+                        self.helpdesk_test_result = None;
+                        self.helpdesk_loaded.clear();
+                        self.actions.push(Action::SettingsChanged);
+                        self.toast(crate::i18n::gettext(
+                            self.locale,
+                            "Help Desk configuration saved.",
+                        ));
+                    }
+                    Err(error) => self.toast_error(error),
+                }
+            }
+            Action::ForgetHelpDesk => match crate::helpdesk::forget_token() {
+                Ok(()) => {
+                    self.helpdesk_token = None;
+                    self.helpdesk_token_input.clear();
+                    self.helpdesk_test_result = None;
+                    self.toast(crate::i18n::gettext(
+                        self.locale,
+                        "Help Desk token removed.",
+                    ));
+                }
+                Err(error) => self.toast_error(error),
+            },
+            Action::TestHelpDesk => {
+                if self.helpdesk_testing {
+                    return;
+                }
+                let Some(config) = self.helpdesk_config() else {
+                    self.toast_error(crate::i18n::gettext(
+                        self.locale,
+                        "Save the API configuration before testing it.",
+                    ));
+                    return;
+                };
+                let (sender, receiver) = std::sync::mpsc::channel();
+                self.helpdesk_test_rx = Some(receiver);
+                self.helpdesk_testing = true;
+                self.helpdesk_test_result = None;
+                let waker = self.waker.clone();
+                if std::thread::Builder::new()
+                    .name("helpdesk-test".into())
+                    .spawn(move || {
+                        let result = crate::helpdesk::test_connection(&config);
+                        let _ = sender.send(result);
+                        waker.wake();
+                    })
+                    .is_err()
+                {
+                    self.helpdesk_testing = false;
+                    self.helpdesk_test_rx = None;
+                    self.toast_error(crate::i18n::gettext(
+                        self.locale,
+                        "The connection check could not start.",
+                    ));
+                }
+            }
+            Action::CloseTicketDialog => {
+                self.helpdesk_form = None;
+                self.helpdesk_detail = None;
+                self.helpdesk_update = None;
             }
             Action::SetChatLabels { chat, labels } => {
                 self.backend.send(Command::SetChatLabels { chat, labels });

@@ -3089,6 +3089,28 @@ pub enum Action {
     /// Restricts the in-chat search to a local calendar day.
     SetChatSearchDay(Option<jiff::civil::Date>),
     CloseChat,
+    /// Opens the Help Desk ticket form for one message.
+    CreateTicket {
+        chat: ChatId,
+        message: String,
+    },
+    /// Opens a filed ticket's details.
+    ViewTicket {
+        chat: ChatId,
+        ticket_id: String,
+    },
+    /// Sends the open ticket form.
+    SubmitTicket,
+    /// Sends the open status-change form.
+    SubmitTicketStatus,
+    /// Saves the Help Desk base URL and token shown in Settings.
+    SaveHelpDesk,
+    /// Forgets the saved Help Desk token.
+    ForgetHelpDesk,
+    /// Checks the Help Desk address and token.
+    TestHelpDesk,
+    /// Closes the ticket form, details, or status form.
+    CloseTicketDialog,
     SendText {
         chat: ChatId,
         text: String,

@@ -826,6 +826,25 @@ fn sections(app: &App) -> Vec<Section> {
         },
     );
 
+    let mut tools = Section::new(translated(locale, "Tools"));
+    tools.toggle(
+        translated(locale, "Help Desk Ticketing"),
+        translated(
+            locale,
+            "Offers a ticket form on a chat message and files the ticket on your Help Desk. It stays off until an API token is saved.",
+        ),
+        |settings| &mut settings.helpdesk_enabled,
+    );
+    tools.block(
+        vec![
+            translated(locale, "Help Desk Ticketing"),
+            translated(locale, "API Base URL"),
+            translated(locale, "API Token"),
+            translated(locale, "Test connection"),
+        ],
+        |ui, app| super::tickets::settings(ui, app),
+    );
+
     let mut account_section = Section::new(translated(locale, "Account"));
     account_section.block(
         vec![
@@ -946,6 +965,7 @@ fn sections(app: &App) -> Vec<Section> {
         notifications,
         privacy,
         system,
+        tools,
         account_section,
         files,
         about_section,

@@ -31,6 +31,7 @@ pub mod picker;
 pub mod polls;
 pub mod rail;
 pub mod settings;
+pub mod tickets;
 pub mod update;
 pub mod updates;
 mod viewfinder;
@@ -67,6 +68,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let main_navigation = app.is_linked()
         && app.chat_view()
         && app.dialog.is_none()
+        && app.helpdesk_form.is_none()
+        && app.helpdesk_detail.is_none()
+        && app.helpdesk_update.is_none()
         && !app.show_update
         && app.picker.is_none()
         && app.reaction_target.is_none()
@@ -97,6 +101,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         login::show(app, ui);
         accounts::corner(app, ctx);
         dialogs::show(app, ctx);
+        tickets::show(app, ctx);
         overlay::finish(ctx);
         update::show(app, ctx);
         toasts(app, ctx);
@@ -124,6 +129,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     update::show(app, ctx);
     picker::show(app, ctx);
     dialogs::show(app, ctx);
+    tickets::show(app, ctx);
     image_preview::show(app, ctx);
     image_preview::show_sticker(app, ctx);
     call::show(app, ctx);
