@@ -6961,7 +6961,7 @@ impl App {
             return None;
         }
         let token = self.helpdesk_token.as_ref()?;
-        crate::helpdesk::Config::new(&self.settings.helpdesk_base_url, token).ok()
+        crate::helpdesk::Config::new(&self.settings.helpdesk_base_url, token.as_str()).ok()
     }
 
     fn ensure_loaded(&mut self, chat: &str) {
@@ -10629,10 +10629,12 @@ impl App {
                 self.backend.send(Command::HelpDeskCreate {
                     chat,
                     message,
-                    subject,
-                    description,
-                    priority,
-                    customer_id,
+                    draft: crate::helpdesk::TicketDraft {
+                        subject,
+                        description,
+                        priority,
+                        customer_id,
+                    },
                     config: Some(config),
                 });
             }

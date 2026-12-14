@@ -8059,10 +8059,7 @@ impl Worker {
         &mut self,
         chat: ChatId,
         message: String,
-        subject: String,
-        description: String,
-        priority: String,
-        customer_id: Option<i64>,
+        draft: crate::helpdesk::TicketDraft,
         config: Option<crate::helpdesk::Config>,
     ) {
         let Some(config) = config else {
@@ -8092,24 +8089,18 @@ impl Worker {
         let commands = self.commands.clone();
         let chat_answer = chat.clone();
         let message_answer = message.clone();
-        let subject_answer = subject.clone();
-        let description_answer = description.clone();
-        let priority_answer = priority.clone();
+        let draft_answer = crate::helpdesk::TicketDraft {
+            subject: draft.subject.clone(),
+            description: draft.description.clone(),
+            priority: draft.priority.clone(),
+            customer_id: draft.customer_id,
+        };
         tokio::task::spawn_blocking(move || {
-            let draft = crate::helpdesk::TicketDraft {
-                subject,
-                description,
-                priority,
-                customer_id,
-            };
             let result = crate::helpdesk::create_ticket(&config, &draft);
             let _ = commands.send(Command::HelpDeskCreated {
                 chat: chat_answer,
                 message: message_answer,
-                subject: subject_answer,
-                description: description_answer,
-                priority: priority_answer,
-                customer_id,
+                draft: draft_answer,
                 result,
             });
         });
@@ -8119,10 +8110,7 @@ impl Worker {
         &mut self,
         chat: ChatId,
         message: String,
-        subject: String,
-        description: String,
-        priority: String,
-        customer_id: Option<i64>,
+        draft: crate::helpdesk::TicketDraft,
         result: Result<crate::helpdesk::CreatedTicket, String>,
     ) {
         let result = result.and_then(|created| {
@@ -8130,11 +8118,11 @@ impl Worker {
                 ticket_id: created.ticket_id,
                 chat: chat.clone(),
                 message: message.clone(),
-                subject,
-                description,
-                priority,
+                subject: draft.subject,
+                description: draft.description,
+                priority: draft.priority,
                 status: created.status,
-                customer_id,
+                customer_id: draft.customer_id,
                 created_at: created.created_at,
                 updated_at: created.updated_at,
                 history: Vec::new(),
@@ -8506,37 +8494,15 @@ impl Worker {
             Command::HelpDeskCreate {
                 chat,
                 message,
-                subject,
-                description,
-                priority,
-                customer_id,
+                draft,
                 config,
-            } => self.helpdesk_create(
-                chat,
-                message,
-                subject,
-                description,
-                priority,
-                customer_id,
-                config,
-            ),
+            } => self.helpdesk_create(chat, message, draft, config),
             Command::HelpDeskCreated {
                 chat,
                 message,
-                subject,
-                description,
-                priority,
-                customer_id,
+                draft,
                 result,
-            } => self.helpdesk_created(
-                chat,
-                message,
-                subject,
-                description,
-                priority,
-                customer_id,
-                result,
-            ),
+            } => self.helpdesk_created(chat, message, draft, result),
             Command::HelpDeskUpdateStatus {
                 chat,
                 ticket_id,

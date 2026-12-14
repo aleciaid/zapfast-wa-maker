@@ -73,7 +73,7 @@ fn create(app: &mut App, ctx: &egui::Context) {
     };
     let mut submit = false;
     let mut close = false;
-    egui::Modal::new(egui::Id::new("helpdesk-create"))
+    egui::Modal::new(egui::Id::unique("helpdesk-create"))
         .frame(modal_frame(&palette))
         .backdrop_color(palette.shadow)
         .show(ctx, |ui| {
@@ -159,7 +159,7 @@ fn detail(app: &mut App, ctx: &egui::Context) {
     };
     let mut update = false;
     let mut close = false;
-    egui::Modal::new(egui::Id::new("helpdesk-detail"))
+    egui::Modal::new(egui::Id::unique("helpdesk-detail"))
         .frame(modal_frame(&palette))
         .backdrop_color(palette.shadow)
         .show(ctx, |ui| {
@@ -182,7 +182,7 @@ fn detail(app: &mut App, ctx: &egui::Context) {
                 ui,
                 &palette,
                 gettext(locale, "Priority").as_ref(),
-                priority_label_text(locale, &ticket.priority),
+                &priority_label_text(locale, &ticket.priority),
             );
             ticket_line(
                 ui,
@@ -296,7 +296,7 @@ fn update(app: &mut App, ctx: &egui::Context) {
     };
     let mut submit = false;
     let mut close = false;
-    egui::Modal::new(egui::Id::new("helpdesk-update"))
+    egui::Modal::new(egui::Id::unique("helpdesk-update"))
         .frame(modal_frame(&palette))
         .backdrop_color(palette.shadow)
         .show(ctx, |ui| {
@@ -321,7 +321,7 @@ fn update(app: &mut App, ctx: &egui::Context) {
                         ui,
                         &palette,
                         icon,
-                        status_label(locale, status.as_str()),
+                        &status_label(locale, status.as_str()),
                         false,
                     )
                     .clicked()

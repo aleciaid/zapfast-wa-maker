@@ -238,20 +238,14 @@ pub enum Command {
     HelpDeskCreate {
         chat: ChatId,
         message: String,
-        subject: String,
-        description: String,
-        priority: String,
-        customer_id: Option<i64>,
+        draft: crate::helpdesk::TicketDraft,
         config: Option<crate::helpdesk::Config>,
     },
     /// The answer to [`Command::HelpDeskCreate`].
     HelpDeskCreated {
         chat: ChatId,
         message: String,
-        subject: String,
-        description: String,
-        priority: String,
-        customer_id: Option<i64>,
+        draft: crate::helpdesk::TicketDraft,
         result: Result<crate::helpdesk::CreatedTicket, String>,
     },
     /// Changes one ticket's status on the Help Desk API.

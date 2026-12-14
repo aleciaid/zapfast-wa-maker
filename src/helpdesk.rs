@@ -94,6 +94,7 @@ impl Config {
 }
 
 /// What a ticket request asks the API to create.
+#[derive(Debug)]
 pub struct TicketDraft {
     pub subject: String,
     pub description: String,

@@ -842,7 +842,7 @@ fn sections(app: &App) -> Vec<Section> {
             translated(locale, "API Token"),
             translated(locale, "Test connection"),
         ],
-        |ui, app| super::tickets::settings(ui, app),
+        super::tickets::settings,
     );
 
     let mut account_section = Section::new(translated(locale, "Account"));
